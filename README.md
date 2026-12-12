@@ -4,17 +4,45 @@ Site pessoal de acompanhamento de metas, feito em Streamlit, com os dados no Goo
 
 ## Como funciona
 
-- **Hoje**: registra o dia em uma tela. Salvar de novo no mesmo dia corrige o registro, sem contar em dobro.
-- **Painel**: mostra cada meta com o que já foi feito e o esperado para a data.
+| Aba | Para quê |
+| --- | --- |
+| Hoje | Registrar o dia em uma tela. Salvar de novo no mesmo dia corrige o registro, sem contar em dobro |
+| Painel | Os últimos 7 dias e todas as metas, por tema, com o esperado para a data |
+| Autocontrole | Dinheiro economizado, dias sem iFood e sem cigarro, limite de tela, tetos de gasto e lista de desejos |
+| Finanças | Patrimônio líquido contra a meta e investimento na empresa |
+| Saúde | Treino, dieta, sono, peso e gordura |
+| Dieta | Plano alimentar da semana |
+| Estudo | Etapas da faculdade, horas de estudo e livros |
+| Empresa | Faturamento, time e veículo |
+| Cronograma | Rotina de segunda a sexta, sábado e domingo |
+| Diário | Uma frase por dia |
 
-Os dados de 2027 ficam em duas abas da planilha, criadas sozinhas no primeiro acesso:
+## Onde ficam os dados
+
+Tudo fica em abas da planilha do Google, criadas sozinhas no primeiro acesso:
 
 | Aba | Conteúdo |
 | --- | --- |
 | `Registros_2027` | Uma linha por dia e item |
 | `Config_2027` | Os números das metas. Troque um valor aqui e o site passa a usar o novo |
+| `Desejos_2027` | Lista de desejos |
+| `Dieta_2027` | Plano alimentar |
+| `Cronograma_2027` | Rotina da semana |
+| `Marcos_2027` | Etapas da faculdade, do veículo e do time |
 
 A aba `Dados`, de 2026, não é alterada.
+
+## Organização do código
+
+| Arquivo | Conteúdo |
+| --- | --- |
+| `metas_app.py` | Entrada do site e lista de abas |
+| `telas/` | Uma aba por arquivo |
+| `metas.py` | Contas das metas: totais, ritmo, sequências |
+| `dados.py` | Leitura e gravação na planilha |
+| `padroes.py` | Conteúdo inicial do cronograma, da dieta e das etapas |
+| `ui.py`, `graficos.py` | Cartões, estilo e gráficos |
+| `sessao.py` | Conexão, memória e gravação |
 
 ## Segredos do Streamlit
 

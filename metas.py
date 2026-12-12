@@ -32,6 +32,15 @@ ITEM_GORDURA = "Gordura (%)"
 ITEM_FRASE = "Frase do dia"
 ITEM_LIVRO = "Livro concluído"
 ITEM_ECONOMIA = "Economia"
+ITEM_PATRIMONIO = "Patrimônio"
+ITEM_INVESTIMENTO = "Investimento na empresa"
+ITEM_FATURAMENTO = "Faturamento"
+GASTOS = {"Compras": "Gasto: Compras", "Farmácia": "Gasto: Farmácia"}
+
+FONTES_DE_ECONOMIA = ["iFood", "Cigarro", "Descontos e compras evitadas"]
+MESES_CURTOS = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"]
+
+ESPERANDO, COMPRADO, DESISTIU = "Esperando", "Comprado", "Desistiu"
 
 
 def item_estudo(tipo):
@@ -45,6 +54,11 @@ def item_terapia(tipo):
 def hoje():
     """A data de hoje no Brasil. O servidor do site roda em outro fuso."""
     return datetime.now(ZoneInfo("America/Sao_Paulo")).date()
+
+
+def agora():
+    """Hora atual no Brasil, como 'HH:MM'."""
+    return datetime.now(ZoneInfo("America/Sao_Paulo")).strftime("%H:%M")
 
 
 def dias_decorridos(dia):
@@ -104,13 +118,101 @@ def horas_de_estudo(registros):
     return {tipo: total(registros, item_estudo(tipo)) for tipo in TIPOS_DE_ESTUDO}
 
 
-def economia(registros, config):
-    """Dinheiro economizado, separado por origem."""
+def desejos_resolvidos(desejos, ano=ANO):
+    """Itens da lista de desejos comprados ou abandonados no ano, com o que cada um economizou."""
+    resolvidos = []
+    for d in desejos.itertuples(index=False):
+        dia = d[5]
+        if d[4] not in (COMPRADO, DESISTIU) or dia is None or dia.year != ano:
+            continue
+        cheio, pago = float(d[3]), float(d[6]) if d[4] == COMPRADO else 0.0
+        resolvidos.append(
+            {"Data": dia, "Item": d[2], "Situação": d[4], "Preço cheio": cheio, "Pago": pago, "Economia": max(cheio - pago, 0.0)}
+        )
+    return resolvidos
+
+
+def economia_por_mes(registros, config, desejos=None):
+    """{mês: {fonte: reais}} do dinheiro economizado, para os 12 meses."""
+    meses = {mes: dict.fromkeys(FONTES_DE_ECONOMIA, 0.0) for mes in range(1, 13)}
+    for item, fonte, chave in (("Sem iFood", "iFood", "economia_ifood_dia"), ("Sem cigarro", "Cigarro", "economia_cigarro_dia")):
+        for dia, (valor, _) in por_dia(registros, item).items():
+            if valor >= 1:
+                meses[dia.month][fonte] += config[chave]
+    for linha in registros[registros["Item"] == ITEM_ECONOMIA].itertuples():
+        meses[linha.Data.month]["Descontos e compras evitadas"] += linha.Valor
+    if desejos is not None:
+        for resolvido in desejos_resolvidos(desejos):
+            meses[resolvido["Data"].month]["Descontos e compras evitadas"] += resolvido["Economia"]
+    return meses
+
+
+def economia(registros, config, desejos=None):
+    """Dinheiro economizado no ano, separado por origem."""
+    meses = economia_por_mes(registros, config, desejos)
+    return {fonte: sum(mes[fonte] for mes in meses.values()) for fonte in FONTES_DE_ECONOMIA}
+
+
+def gasto_no_mes(registros, desejos, categoria, ano, mes):
+    """Gasto do mês em uma categoria. Compras da lista de desejos entram em Compras."""
+    linhas = registros[registros["Item"] == GASTOS[categoria]]
+    total_ = sum(l.Valor for l in linhas.itertuples() if l.Data.year == ano and l.Data.month == mes)
+    if categoria == "Compras" and desejos is not None:
+        total_ += sum(r["Pago"] for r in desejos_resolvidos(desejos, ano) if r["Data"].month == mes)
+    return total_
+
+
+def patrimonio(registros):
+    """Primeiro e último valor informado de patrimônio, em qualquer data, ou None."""
+    marcados = {d: valor for d, (valor, _) in por_dia(registros, ITEM_PATRIMONIO).items() if valor > 0}
+    if not marcados:
+        return None
+    dias = sorted(marcados)
     return {
-        "iFood": dias_cumpridos(registros, "Sem iFood") * config["economia_ifood_dia"],
-        "Cigarro": dias_cumpridos(registros, "Sem cigarro") * config["economia_cigarro_dia"],
-        "Descontos e compras evitadas": total_lancado(registros, ITEM_ECONOMIA),
+        "inicio": marcados[dias[0]],
+        "dia_inicio": dias[0],
+        "atual": marcados[dias[-1]],
+        "dia": dias[-1],
+        "historico": [(d, marcados[d]) for d in dias],
     }
+
+
+def patrimonio_esperado(situacao, meta, dia):
+    """Onde o patrimônio deveria estar em `dia`, em linha reta do primeiro valor até a meta em 31/12."""
+    prazo = (FIM - situacao["dia_inicio"]).days
+    if prazo <= 0:
+        return meta
+    passado = min(max((dia - situacao["dia_inicio"]).days, 0), prazo)
+    return situacao["inicio"] + (meta - situacao["inicio"]) * passado / prazo
+
+
+def faturamento_por_mes(registros):
+    """Faturamento informado em cada mês de 2027 (0 onde ainda não há valor)."""
+    meses = dict.fromkeys(range(1, 13), 0.0)
+    for dia, (valor, _) in por_dia(registros, ITEM_FATURAMENTO).items():
+        if dia.year == ANO:
+            meses[dia.month] = valor
+    return meses
+
+
+def marcos_do_grupo(marcos, grupo):
+    return marcos[marcos["Grupo"] == grupo]
+
+
+def marcos_feitos(marcos, grupo):
+    """(feitos, total) dos marcos de um grupo."""
+    do_grupo = marcos_do_grupo(marcos, grupo)
+    return int(do_grupo["Feito"].sum()), len(do_grupo)
+
+
+def ultimos_dias(registros, item, dia, quantidade=7):
+    """Situação do item em cada um dos últimos dias: True, False ou None (sem registro)."""
+    marcados = por_dia(registros, item)
+    situacoes = []
+    for atras in range(quantidade - 1, -1, -1):
+        d = dia - timedelta(days=atras)
+        situacoes.append((d, marcados[d][0] >= 1 if d in marcados else None))
+    return situacoes
 
 
 def medidas(registros, item):

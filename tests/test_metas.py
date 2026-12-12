@@ -1,7 +1,10 @@
 from datetime import date
 
+import pandas as pd
+
 import dados as bd
 import metas as m
+import padroes
 
 
 def pasta(tmp_path):
@@ -109,21 +112,26 @@ class AbaFalsa:
     """Imita o que o app usa de uma aba do gspread."""
 
     def __init__(self, title):
-        self.title, self.linhas, self.chamadas = title, [], []
+        self.title, self.linhas = title, []
 
     def get_all_values(self, value_render_option=None):
         assert value_render_option == "UNFORMATTED_VALUE"
         return [list(l) for l in self.linhas]
 
     def update(self, values, range_name, value_input_option):
-        self.linhas[:1] = [list(values[0])]
+        assert range_name == "A1" and value_input_option == "RAW"
+        self.linhas[: len(values)] = [list(l) for l in values]
+
+    def clear(self):
+        self.linhas = []
 
     def append_rows(self, linhas, value_input_option, table_range):
-        self.chamadas.append("append")
         self.linhas += [list(l) for l in linhas]
 
+    def delete_rows(self, numero):
+        del self.linhas[numero - 1]
+
     def batch_update(self, dados, value_input_option):
-        self.chamadas.append("batch")
         for pedaco in dados:
             numero = int(pedaco["range"].split(":")[0][1:])
             assert pedaco["range"] == f"A{numero}:D{numero}"
@@ -133,6 +141,7 @@ class AbaFalsa:
 class PlanilhaFalsa:
     def __init__(self):
         self.abas = [AbaFalsa("Dados")]
+        self.leituras_em_lote = 0
 
     def worksheets(self):
         return self.abas
@@ -140,6 +149,20 @@ class PlanilhaFalsa:
     def add_worksheet(self, title, rows, cols):
         self.abas.append(AbaFalsa(title))
         return self.abas[-1]
+
+    def values_batch_get(self, ranges, params):
+        assert params == {"valueRenderOption": "UNFORMATTED_VALUE"}
+        self.leituras_em_lote += 1
+        por_nome = {f"'{aba.title}'": aba for aba in self.abas}
+        # A API do Google devolve as linhas sem as células vazias do fim.
+        return {"valueRanges": [{"values": [_sem_vazios_no_fim(l) for l in por_nome[faixa].linhas]} for faixa in ranges]}
+
+
+def _sem_vazios_no_fim(linha):
+    linha = list(linha)
+    while linha and linha[-1] == "":
+        linha.pop()
+    return linha
 
 
 def test_planilha_google_cria_abas_novas_e_corrige_a_linha_certa():
@@ -159,3 +182,108 @@ def test_planilha_google_cria_abas_novas_e_corrige_a_linha_certa():
     ]
     assert [a.title for a in planilha.abas] == ["Dados", bd.ABA_REGISTROS]
     assert planilha.abas[0].linhas == []  # a aba de 2026 não é tocada
+
+
+def test_primeiro_acesso_cria_todas_as_abas_e_o_segundo_le_tudo_em_uma_chamada():
+    planilha = PlanilhaFalsa()
+    d = bd.PlanilhaGoogle(planilha)
+    primeiro = bd.carregar_tudo(d, padroes.TABELAS)
+    assert {a.title for a in planilha.abas} == {"Dados", bd.ABA_REGISTROS, bd.ABA_CONFIG, *bd.TABELAS}
+    assert len(primeiro[bd.ABA_CRONOGRAMA]) == len(padroes.CRONOGRAMA)
+    assert len(primeiro[bd.ABA_MARCOS]) == len(padroes.MARCOS)
+
+    bd.salvar_dia(d, date(2027, 1, 5), {"Treino": (1, "")})
+    planilha.leituras_em_lote = 0
+    segundo = bd.carregar_tudo(d, padroes.TABELAS)
+    assert planilha.leituras_em_lote == 1
+    assert m.dias_cumpridos(segundo["registros"], "Treino") == 1
+    assert segundo["config"] == primeiro["config"]
+    assert segundo[bd.ABA_CRONOGRAMA].equals(primeiro[bd.ABA_CRONOGRAMA])
+    assert not segundo[bd.ABA_MARCOS]["Feito"].any()
+
+
+def test_tabela_regravada_volta_igual(tmp_path):
+    d = pasta(tmp_path)
+    tudo = bd.carregar_tudo(d, padroes.TABELAS)
+    marcos = tudo[bd.ABA_MARCOS]
+    marcos.at[0, "Feito"] = True
+    marcos.at[0, "Data"] = date(2027, 2, 3)
+    bd.gravar_tabela(d, bd.ABA_MARCOS, marcos)
+    relido = bd.carregar_tudo(d, padroes.TABELAS)[bd.ABA_MARCOS]
+    assert relido.at[0, "Feito"] and relido.at[0, "Data"] == date(2027, 2, 3)
+    assert not relido.at[1, "Feito"] and relido.at[1, "Data"] is None
+    assert m.marcos_feitos(relido, padroes.GRUPO_FACULDADE) == (1, 6)
+
+
+def _desejos(*linhas):
+    return pd.DataFrame(list(linhas), columns=bd.TABELAS[bd.ABA_DESEJOS])
+
+
+def test_lista_de_desejos_entra_na_economia_e_nos_gastos(tmp_path):
+    d = pasta(tmp_path)
+    config = bd.carregar_config(d)
+    bd.lancar(d, date(2027, 3, 3), m.GASTOS["Compras"], 180, "tênis")
+    bd.lancar(d, date(2027, 4, 1), m.GASTOS["Compras"], 70, "")
+    registros = bd.carregar_registros(d)
+    desejos = _desejos(
+        [1, date(2027, 2, 1), "Relógio", 1200.0, m.DESISTIU, date(2027, 2, 12), 0.0],
+        [2, date(2027, 2, 20), "Fone", 600.0, m.COMPRADO, date(2027, 3, 2), 450.0],
+        [3, date(2027, 3, 5), "Jaqueta", 380.0, m.ESPERANDO, None, 0.0],
+    )
+    partes = m.economia(registros, config, desejos)
+    assert partes["Descontos e compras evitadas"] == 1200 + 150
+    assert m.economia_por_mes(registros, config, desejos)[2]["Descontos e compras evitadas"] == 1200
+    assert m.gasto_no_mes(registros, desejos, "Compras", 2027, 3) == 180 + 450
+    assert m.gasto_no_mes(registros, desejos, "Compras", 2027, 4) == 70
+    assert m.gasto_no_mes(registros, desejos, "Farmácia", 2027, 3) == 0
+
+
+def test_patrimonio_parte_do_primeiro_valor_informado(tmp_path):
+    d = pasta(tmp_path)
+    assert m.patrimonio(bd.carregar_registros(d)) is None
+    bd.salvar_dia(d, date(2026, 12, 31), {m.ITEM_PATRIMONIO: (100.0, "")})
+    bd.salvar_dia(d, date(2027, 7, 1), {m.ITEM_PATRIMONIO: (140.0, "")})
+    situacao = m.patrimonio(bd.carregar_registros(d))
+    assert (situacao["inicio"], situacao["atual"]) == (100.0, 140.0)
+    assert m.patrimonio_esperado(situacao, 200.0, date(2026, 12, 31)) == 100.0
+    assert m.patrimonio_esperado(situacao, 200.0, date(2027, 12, 31)) == 200.0
+    assert 149 < m.patrimonio_esperado(situacao, 200.0, date(2027, 7, 1)) < 151
+
+
+def test_faturamento_do_mes_e_corrigido_ao_salvar_de_novo(tmp_path):
+    d = pasta(tmp_path)
+    bd.salvar_dia(d, date(2027, 3, 1), {m.ITEM_FATURAMENTO: (50000.0, "")})
+    bd.salvar_dia(d, date(2027, 3, 1), {m.ITEM_FATURAMENTO: (82000.0, "")})
+    por_mes = m.faturamento_por_mes(bd.carregar_registros(d))
+    assert por_mes[3] == 82000 and sum(por_mes.values()) == 82000
+
+
+def test_apagar_lancamento_confere_a_linha_antes(tmp_path):
+    d = pasta(tmp_path)
+    dia = date(2027, 2, 1)
+    bd.lancar(d, dia, m.ITEM_ECONOMIA, 50, "a")
+    bd.lancar(d, dia, m.ITEM_ECONOMIA, 30, "b")
+    primeiro = bd.carregar_registros(d).iloc[0]
+    try:
+        bd.apagar_lancamento(d, int(primeiro.Linha), dia, m.ITEM_ECONOMIA, 999.0)
+        assert False, "deveria recusar"
+    except ValueError:
+        pass
+    bd.apagar_lancamento(d, int(primeiro.Linha), dia, m.ITEM_ECONOMIA, 50.0)
+    assert m.total_lancado(bd.carregar_registros(d), m.ITEM_ECONOMIA) == 30
+
+
+def test_ultimos_dias_distingue_nao_cumprido_de_sem_registro(tmp_path):
+    d = pasta(tmp_path)
+    bd.salvar_dia(d, date(2027, 1, 2), {"Treino": (1, "")})
+    bd.salvar_dia(d, date(2027, 1, 3), {"Treino": (0, "")})
+    situacoes = [s for _, s in m.ultimos_dias(bd.carregar_registros(d), "Treino", date(2027, 1, 4), 3)]
+    assert situacoes == [True, False, None]
+
+
+def test_horario_e_tipo_de_dia():
+    assert bd._para_hora(0.25) == "06:00"
+    assert bd._para_hora("6:30") == "06:30"
+    assert padroes.tipo_do_dia(date(2027, 3, 15)) == "Segunda a sexta"
+    assert padroes.tipo_do_dia(date(2027, 3, 20)) == "Sábado"
+    assert padroes.tipo_do_dia(date(2027, 3, 21)) == "Domingo"
