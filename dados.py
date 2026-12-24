@@ -33,8 +33,8 @@ TABELAS = {
 # Números das metas. Ficam na aba Config_2027 e podem ser trocados direto
 # na planilha, sem mexer no código.
 CONFIG_PADRAO = {
-    "meta_treino": (250, "Dias de treino no ano"),
-    "peso_meta": (95, "Peso desejado, em kg"),
+    "meta_treino": (220, "Dias de treino no ano"),
+    "peso_meta": (100, "Peso desejado, em kg"),
     "gordura_meta": (15, "Percentual de gordura desejado"),
     "meta_estudo_horas": (300, "Horas de estudo no ano"),
     "meta_livros": (12, "Livros concluídos no ano"),
@@ -53,7 +53,14 @@ CONFIG_PADRAO = {
     "nome_empresa": ("By Eletro", "Nome da empresa, como aparece no site"),
     "hora_dormir": ("23:00", "Horário de dormir"),
     "hora_acordar": ("06:00", "Horário de acordar"),
+    "versao_config": (2, "Controle interno do site. Não altere"),
 }
+
+# Metas que mudaram depois que a planilha já existia. Cada troca é aplicada uma
+# vez só, e apenas onde o valor antigo ainda está lá: um número que a pessoa
+# ajustou por conta própria na planilha nunca é sobrescrito.
+VERSAO_CONFIG = 2
+TROCAS_DE_PADRAO = {2: {"meta_treino": (250, 220), "peso_meta": (95, 100)}}
 
 
 # --------------------------------------------------------------------------
@@ -287,10 +294,25 @@ def carregar_config(dados, valores=None):
     """Lê os números das metas. Cria a aba, ou as chaves que faltam, com o padrão."""
     if not valores:
         valores = _garantir_aba(dados, ABA_CONFIG, CABECALHO_CONFIG)
-    config = {}
-    for linha in valores[1:]:
+    config, linha_da_chave = {}, {}
+    for numero, linha in enumerate(valores[1:], start=2):
         if len(linha) >= 2 and str(linha[0]).strip():
             config[str(linha[0]).strip()] = linha[1]
+            linha_da_chave[str(linha[0]).strip()] = numero
+
+    if config:
+        versao = int(_para_numero(config.get("versao_config", 1)))
+        corrigir = {}
+        for passo in range(versao + 1, VERSAO_CONFIG + 1):
+            for chave, (antigo, novo) in TROCAS_DE_PADRAO.get(passo, {}).items():
+                if chave in config and _para_numero(config[chave]) == antigo:
+                    config[chave] = novo
+                    corrigir[linha_da_chave[chave]] = [chave, novo, CONFIG_PADRAO[chave][1]]
+        if versao < VERSAO_CONFIG and "versao_config" in config:
+            config["versao_config"] = VERSAO_CONFIG
+            corrigir[linha_da_chave["versao_config"]] = ["versao_config", VERSAO_CONFIG, CONFIG_PADRAO["versao_config"][1]]
+        if corrigir:
+            dados.atualizar(ABA_CONFIG, corrigir)
 
     faltando = [[chave, valor, descricao] for chave, (valor, descricao) in CONFIG_PADRAO.items() if chave not in config]
     if faltando:

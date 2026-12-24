@@ -7,7 +7,8 @@ Site pessoal de acompanhamento de metas, feito em Streamlit, com os dados no Goo
 | Aba | Para quê |
 | --- | --- |
 | Hoje | Registrar o dia em uma tela. Salvar de novo no mesmo dia corrige o registro, sem contar em dobro |
-| Painel | Os últimos 7 dias e todas as metas, por tema, com o esperado para a data |
+| Painel | Os últimos 7 dias, o resumo do mês e todas as metas do ano, por tema |
+| Gráficos | A evolução de cada meta ao longo do ano, contra o ritmo esperado |
 | Autocontrole | Dinheiro economizado, dias sem iFood e sem cigarro, limite de tela, tetos de gasto e lista de desejos |
 | Finanças | Patrimônio líquido contra a meta e investimento na empresa |
 | Saúde | Treino, dieta, sono, peso e gordura |

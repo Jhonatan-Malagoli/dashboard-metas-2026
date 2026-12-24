@@ -9,7 +9,7 @@ import ui
 HABITOS = {"Treino": "Treino", "Dieta": "Dieta", "Sono": "Sono no horário"}
 
 
-def _evolucao(ano, item, meta, nome, unidade):
+def evolucao(ano, item, meta, nome, unidade):
     medida = m.medidas(ano, item)
     ui.cartao_de_medida(nome, ano, item, meta, unidade)
     if medida is None:
@@ -37,7 +37,7 @@ def mostrar(d):
     graficos.calendario(m.por_dia(ano, escolhido), dia)
 
     ui.tema("Peso")
-    _evolucao(ano, m.ITEM_PESO, config["peso_meta"], "Peso", " kg")
+    evolucao(ano, m.ITEM_PESO, config["peso_meta"], "Peso", " kg")
     ui.tema("Gordura corporal")
-    _evolucao(ano, m.ITEM_GORDURA, config["gordura_meta"], "Gordura corporal", "%")
+    evolucao(ano, m.ITEM_GORDURA, config["gordura_meta"], "Gordura corporal", "%")
     st.caption("Peso e gordura são lançados na tela Hoje, no dia em que você medir.")

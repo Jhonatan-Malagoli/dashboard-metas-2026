@@ -6,7 +6,7 @@ import streamlit as st
 
 import sessao
 import ui
-from telas import autocontrole, cronograma, diario, dieta, empresa, estudo, financas, hoje, painel, saude
+from telas import autocontrole, cronograma, diario, dieta, empresa, estudo, evolucao, financas, hoje, painel, saude
 
 st.set_page_config(page_title="Metas 2027", page_icon="🎯", layout="centered", initial_sidebar_state="collapsed")
 ui.html(ui.ESTILO)
@@ -41,6 +41,7 @@ if "aviso" in st.session_state:
 ABAS = {
     "Hoje": hoje,
     "Painel": painel,
+    "Gráficos": evolucao,
     "Autocontrole": autocontrole,
     "Finanças": financas,
     "Saúde": saude,

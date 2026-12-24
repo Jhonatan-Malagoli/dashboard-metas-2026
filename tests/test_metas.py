@@ -90,7 +90,7 @@ def test_medida_de_peso_diminui_o_que_falta(tmp_path):
 
 def test_config_cria_padrao_e_respeita_valor_trocado_na_planilha(tmp_path):
     d = pasta(tmp_path)
-    assert bd.carregar_config(d)["meta_treino"] == 250
+    assert bd.carregar_config(d)["meta_treino"] == 220
     linhas = d.ler(bd.ABA_CONFIG)
     numero = next(n for n, l in enumerate(linhas, start=1) if l[0] == "meta_treino")
     d.atualizar(bd.ABA_CONFIG, {numero: ["meta_treino", "200", ""]})
@@ -287,3 +287,61 @@ def test_horario_e_tipo_de_dia():
     assert padroes.tipo_do_dia(date(2027, 3, 15)) == "Segunda a sexta"
     assert padroes.tipo_do_dia(date(2027, 3, 20)) == "Sábado"
     assert padroes.tipo_do_dia(date(2027, 3, 21)) == "Domingo"
+
+
+def _config_antiga(d, **valores):
+    """Uma aba de metas como as criadas antes de 24/12/2026: sem versão e com os números antigos."""
+    d.criar(bd.ABA_CONFIG, bd.CABECALHO_CONFIG)
+    d.anexar(bd.ABA_CONFIG, [[chave, valor, ""] for chave, valor in valores.items()])
+
+
+def test_metas_trocadas_chegam_a_planilha_que_ja_existia(tmp_path):
+    d = pasta(tmp_path)
+    _config_antiga(d, meta_treino=250, peso_meta=95, meta_livros=12)
+    config = bd.carregar_config(d)
+    assert (config["meta_treino"], config["peso_meta"], config["meta_livros"]) == (220, 100, 12)
+    gravado = {linha[0]: linha[1] for linha in d.ler(bd.ABA_CONFIG)[1:]}
+    assert (gravado["meta_treino"], gravado["peso_meta"], gravado["versao_config"]) == ("220", "100", "2")
+
+
+def test_troca_de_meta_nao_sobrescreve_numero_ajustado_a_mao(tmp_path):
+    d = pasta(tmp_path)
+    _config_antiga(d, meta_treino=200, peso_meta=95)
+    assert bd.carregar_config(d)["meta_treino"] == 200
+
+    # Depois da troca aplicada, voltar a 250 na planilha é uma escolha da pessoa e fica valendo.
+    linhas = d.ler(bd.ABA_CONFIG)
+    numero = next(n for n, l in enumerate(linhas, start=1) if l[0] == "meta_treino")
+    d.atualizar(bd.ABA_CONFIG, {numero: ["meta_treino", "250", ""]})
+    assert bd.carregar_config(d)["meta_treino"] == 250
+
+
+def test_acumulado_vai_de_janeiro_ate_o_dia_pedido(tmp_path):
+    d = pasta(tmp_path)
+    bd.salvar_dia(d, date(2026, 12, 30), {"Treino": (1, "")})
+    bd.salvar_dia(d, date(2027, 1, 2), {"Treino": (1, "")})
+    bd.salvar_dia(d, date(2027, 1, 3), {"Treino": (0, "")})
+    bd.salvar_dia(d, date(2027, 1, 4), {"Treino": (1, "")})
+    treinos = m.soma_por_dia(m.do_ano(bd.carregar_registros(d)), ["Treino"])
+    assert m.acumulado(treinos, date(2026, 12, 31)) == []
+    serie = m.acumulado(treinos, date(2027, 1, 5))
+    assert [total for _, total in serie] == [0, 1, 1, 2, 2]
+    assert len(m.acumulado(treinos, date(2028, 3, 1))) == 365
+
+
+def test_resumo_do_mes_conta_so_o_mes_pedido(tmp_path):
+    d = pasta(tmp_path)
+    config = bd.carregar_config(d)
+    bd.salvar_dia(d, date(2027, 2, 1), {"Treino": (1, ""), "Sem iFood": (1, ""), m.item_estudo("Inglês"): (1.5, "")})
+    bd.salvar_dia(d, date(2027, 2, 2), {"Treino": (0, ""), m.item_terapia("TCC"): (1, "")})
+    bd.salvar_dia(d, date(2027, 3, 1), {"Treino": (1, "")})
+    bd.lancar(d, date(2027, 2, 2), m.ITEM_ECONOMIA, 40, "")
+    bd.lancar(d, date(2027, 2, 3), m.GASTOS["Farmácia"], 90, "")
+    resumo = m.resumo_do_mes(bd.carregar_registros(d), config, None, 2027, 2, date(2027, 2, 10))
+    assert (resumo["dias"], resumo["passados"]) == (28, 10)
+    assert resumo["habitos"]["Treino"] == 1 and resumo["habitos"]["Sem iFood"] == 1
+    assert (resumo["estudo"], resumo["terapia"]) == (1.5, 1)
+    assert resumo["economia"] == config["economia_ifood_dia"] + 40
+    assert resumo["gastos"] == {"Compras": 0, "Farmácia": 90}
+    assert m.resumo_do_mes(bd.carregar_registros(d), config, None, 2027, 2, date(2027, 1, 15))["passados"] == 0
+    assert m.cumpridos_por_mes(bd.carregar_registros(d), "Treino")[3] == 1

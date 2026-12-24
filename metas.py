@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import calendar
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -230,3 +231,75 @@ def falta_perder(medida, meta):
     if a_perder <= 0:
         return 0.0
     return min(max((medida["atual"] - meta) / a_perder, 0.0), 1.0)
+
+
+# --------------------------------------------------------------------------
+# Evolução ao longo do ano e resumo de um mês
+# --------------------------------------------------------------------------
+def soma_por_dia(registros, itens):
+    """{dia: soma} de itens que têm um valor por dia (treino, horas de estudo, sessões)."""
+    soma = {}
+    for item in itens:
+        for dia, (valor, _) in por_dia(registros, item).items():
+            if valor > 0:
+                soma[dia] = soma.get(dia, 0.0) + valor
+    return soma
+
+
+def economia_por_dia(registros, config, desejos=None):
+    """{dia: reais economizados}, somando iFood, cigarro, lançamentos e lista de desejos."""
+    soma = {}
+    for item, chave in (("Sem iFood", "economia_ifood_dia"), ("Sem cigarro", "economia_cigarro_dia")):
+        for dia, (valor, _) in por_dia(registros, item).items():
+            if valor >= 1:
+                soma[dia] = soma.get(dia, 0.0) + config[chave]
+    for linha in registros[registros["Item"] == ITEM_ECONOMIA].itertuples():
+        soma[linha.Data] = soma.get(linha.Data, 0.0) + linha.Valor
+    if desejos is not None:
+        for resolvido in desejos_resolvidos(desejos):
+            soma[resolvido["Data"]] = soma.get(resolvido["Data"], 0.0) + resolvido["Economia"]
+    return soma
+
+
+def acumulado(valores_por_dia, ate):
+    """[(dia, total até o dia)] de 1º de janeiro até `ate`, um ponto por dia. Vazio antes de o ano começar."""
+    serie, total_, dia = [], 0.0, INICIO
+    fim = min(ate, FIM)
+    while dia <= fim:
+        total_ += valores_por_dia.get(dia, 0.0)
+        serie.append((dia, total_))
+        dia += timedelta(days=1)
+    return serie
+
+
+def cumpridos_por_mes(registros, item):
+    """{mês: dias cumpridos} de um hábito em 2027."""
+    meses = dict.fromkeys(range(1, 13), 0)
+    for dia, (valor, _) in por_dia(registros, item).items():
+        if dia.year == ANO and valor >= 1:
+            meses[dia.month] += 1
+    return meses
+
+
+def resumo_do_mes(registros, config, desejos, ano, mes, ate):
+    """O que foi feito em um mês e quanto dele já passou até `ate`."""
+    total_de_dias = calendar.monthrange(ano, mes)[1]
+    primeiro = date(ano, mes, 1)
+    passados = min(max((ate - primeiro).days + 1, 0), total_de_dias)
+    do_mes = registros[registros["Data"].map(lambda d: d.year == ano and d.month == mes)]
+    economizado = sum(economia_por_mes(do_mes, config, desejos if ano == ANO else None)[mes].values())
+    return {
+        "dias": total_de_dias,
+        "passados": passados,
+        "habitos": {item: dias_cumpridos(do_mes, item) for item in HABITOS},
+        "estudo": sum(horas_de_estudo(do_mes).values()),
+        "terapia": sum(dias_cumpridos(do_mes, item_terapia(tipo)) for tipo in TIPOS_DE_TERAPIA),
+        "livros": dias_cumpridos(do_mes, ITEM_LIVRO),
+        "economia": economizado,
+        "gastos": {categoria: gasto_no_mes(registros, desejos, categoria, ano, mes) for categoria in GASTOS},
+    }
+
+
+def previsto_no_mes(meta_anual, ano, mes):
+    """A parte de uma meta anual que cabe em um mês, pelo número de dias dele."""
+    return meta_anual * calendar.monthrange(ano, mes)[1] / DIAS_NO_ANO

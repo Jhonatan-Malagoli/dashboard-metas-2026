@@ -105,28 +105,77 @@ def linha_com_ritmo(historico, meta, nome):
     _mostrar((referencia + rotulo + linha + marcas).properties(height=240))
 
 
-def barras_por_mes(valores, nome, meta_mensal=None):
-    """Um valor em reais por mês, com a meta mensal como referência."""
+def barras_por_mes(valores, nome, meta_mensal=None, formato=ui.reais, em_reais=True, teto=None):
+    """Um valor por mês, com a meta mensal como referência. `teto` fixa o alto do eixo."""
     dados = pd.DataFrame(
         {
             "Mês": m.MESES_CURTOS,
             "Valor": [valores[mes] for mes in range(1, 13)],
-            "Texto": [ui.reais(valores[mes]) for mes in range(1, 13)],
+            "Texto": [formato(valores[mes]) for mes in range(1, 13)],
         }
     )
+    escala = alt.Scale(domain=[0, teto]) if teto else alt.Undefined
+    eixo = _eixo_reais() if em_reais else alt.Axis(title=None, tickCount=4)
     barras = (
         alt.Chart(dados)
         .mark_bar(color=COR, cornerRadiusTopLeft=4, cornerRadiusTopRight=4)
         .encode(
             x=alt.X("Mês:N", sort=m.MESES_CURTOS, axis=alt.Axis(title=None, labelAngle=0, grid=False), scale=alt.Scale(paddingInner=0.3)),
-            y=alt.Y("Valor:Q", axis=_eixo_reais()),
+            y=alt.Y("Valor:Q", axis=eixo, scale=escala),
             tooltip=[alt.Tooltip("Mês:N"), alt.Tooltip("Texto:N", title=nome)],
         )
     )
     grafico = barras
     if meta_mensal:
-        grafico = barras + _regra_de_meta(meta_mensal, f"Meta mensal: {ui.reais_curto(meta_mensal)}")
+        rotulo = ui.reais_curto(meta_mensal) if em_reais else formato(meta_mensal)
+        grafico = barras + _regra_de_meta(meta_mensal, f"Meta mensal: {rotulo}")
     _mostrar(grafico.properties(height=220))
+
+
+def acumulado_com_ritmo(serie, meta, nome, formato, em_reais=False):
+    """O total do ano crescendo dia a dia, contra a linha reta que leva de zero até a meta em 31/12.
+
+    `serie` é [(dia, total até o dia)]. O eixo mostra sempre o ano inteiro, para o
+    que falta ficar à vista.
+    """
+    ritmo = pd.DataFrame({"Data": pd.to_datetime([m.INICIO, m.FIM]), "Valor": [0.0, float(meta)]})
+    alto = max(meta, serie[-1][1] if serie else 0) * 1.1
+    meses = [alt.DateTime(year=m.ANO, month=mes, date=1) for mes in range(1, 13)]
+    nomes = "['" + "','".join(m.MESES_CURTOS) + "'][month(datum.value)]"
+    eixo_x = alt.X(
+        "Data:T",
+        scale=alt.Scale(domain=[alt.DateTime(year=m.ANO, month=1, date=1), alt.DateTime(year=m.ANO, month=12, date=31)]),
+        axis=alt.Axis(title=None, grid=False, values=meses, labelExpr=nomes, labelAlign="left"),
+    )
+    eixo_y = alt.Y(
+        "Valor:Q", scale=alt.Scale(domain=[0, alto]), axis=_eixo_reais() if em_reais else alt.Axis(title=None, tickCount=4)
+    )
+    referencia = alt.Chart(ritmo).mark_line(color=REFERENCIA, strokeWidth=1.5, strokeDash=[5, 4]).encode(x=eixo_x, y=eixo_y)
+    rotulo = (
+        alt.Chart(ritmo.tail(1).assign(Rotulo=f"Meta: {ui.reais_curto(meta) if em_reais else formato(meta)}"))
+        .mark_text(align="right", baseline="bottom", dx=-2, dy=-6, color=TEXTO, fontSize=11)
+        .encode(x=eixo_x, y=eixo_y, text="Rotulo:N")
+    )
+    camadas = referencia + rotulo
+    if serie:
+        dados = pd.DataFrame(
+            {
+                "Data": pd.to_datetime([dia for dia, _ in serie]),
+                "Valor": [total for _, total in serie],
+                "Dia": [ui.data_curta(dia) for dia, _ in serie],
+                "Texto": [formato(total) for _, total in serie],
+                "Esperado": [formato(m.esperado(meta, dia)) for dia, _ in serie],
+            }
+        )
+        base = alt.Chart(dados).encode(x=eixo_x, y=eixo_y)
+        linha = base.mark_line(color=COR, strokeWidth=2)
+        # Pontos invisíveis, um por dia, só para o toque mostrar o valor do dia.
+        toque = base.mark_point(opacity=0, size=140).encode(
+            tooltip=[alt.Tooltip("Dia:N"), alt.Tooltip("Texto:N", title=nome), alt.Tooltip("Esperado:N", title="Esperado")]
+        )
+        ponta = alt.Chart(dados.tail(1)).mark_point(color=COR, filled=True, size=64, opacity=1, stroke=FUNDO, strokeWidth=2).encode(x=eixo_x, y=eixo_y)
+        camadas = camadas + linha + ponta + toque
+    _mostrar(camadas.properties(height=220))
 
 
 def barras_empilhadas_por_mes(meses, fontes):
